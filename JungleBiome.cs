@@ -72,8 +72,9 @@ namespace BiomesExpansion {
             for (int k = 0; k < 36 && placed < treeCount; k++) {
                 int x = cx * 16 + random.Int(2, 13);
                 int z = cz * 16 + random.Int(2, 13);
-                float jungle = m_noise.JungleWeight(x, z);
-                if (jungle > 0f && random.Bool(MathUtils.Saturate(jungle * 1.3f))) {
+                m_noise.GetWeights(x, z, out float jungle, out float edge);
+                // Dentro da jungle nao ha arvore original; na edge (planicie aberta) sobram poucas.
+                if ((jungle > 0f || edge > 0f) && random.Bool(MathUtils.Saturate(jungle * 1.3f + edge * 0.85f))) {
                     continue;
                 }
                 int y = terrain.CalculateTopmostCellHeight(x, z);
@@ -117,14 +118,14 @@ namespace BiomesExpansion {
             Place(chunk, terrain, random, m_giantTrees, 12, 2, 0.55f, 0.50f, 80, 4, 11, 6, true, false, false, placed);
             Place(chunk, terrain, random, m_midTrees, 40, 8, 1.00f, 0.30f, 88, 3, 12, 3, false, false, false, placed);
             Place(chunk, terrain, random, m_smallTrees, 60, 14, 1.00f, 0.15f, 96, 2, 13, 3, false, false, false, placed);
-            // Jungle edge: faixa ao redor da jungle, mais rala, sem arvores gigantes. Mantem as arvores
-            // normais do jogo (como a jungle edge do Minecraft, que mistura carvalhos e arvores de jungle).
-            Place(chunk, terrain, random, m_smallTrees, 50, 7, 0.70f, 0.25f, 96, 2, 13, 4, false, false, true, placed);
-            Place(chunk, terrain, random, m_midTrees, 20, 2, 0.40f, 0.50f, 88, 3, 12, 6, false, false, true, placed);
+            // Jungle edge: planicie quente e aberta ao redor da jungle. Poucas arvores bem espacadas
+            // (sem gigantes) e arbustos; as arvores originais do jogo quase todas somem la.
+            Place(chunk, terrain, random, m_smallTrees, 30, 4, 0.60f, 0.30f, 90, 2, 13, 9, false, false, true, placed);
+            Place(chunk, terrain, random, m_midTrees, 12, 1, 0.30f, 0.50f, 88, 3, 12, 12, false, false, true, placed);
             // Arbustos por ultimo e em lista propria: procuram o chao POR BAIXO da copa das arvores.
             List<Point3> bushPlaced = [];
             Place(chunk, terrain, random, m_bushes, 80, 24, 0.95f, 0.15f, 96, 2, 13, 2, false, true, false, bushPlaced);
-            Place(chunk, terrain, random, m_bushes, 60, 12, 0.80f, 0.20f, 96, 2, 13, 2, false, true, true, bushPlaced);
+            Place(chunk, terrain, random, m_bushes, 40, 8, 0.70f, 0.25f, 96, 2, 13, 3, false, true, true, bushPlaced);
         }
 
         /// <summary>
@@ -138,9 +139,7 @@ namespace BiomesExpansion {
                     int worldX = chunk.Origin.X + lx;
                     int worldZ = chunk.Origin.Y + lz;
                     m_noise.GetWeights(worldX, worldZ, out float jungleWeight, out float edgeWeight);
-                    // A borda recebe metade do efeito: a cor da grama faz um degrade ate a jungle.
-                    float weight = Math.Max(jungleWeight, 0.5f * edgeWeight);
-                    if (weight <= 0.01f) {
+                    if (Math.Max(jungleWeight, edgeWeight) <= 0.01f) {
                         continue;
                     }
                     int temperature = chunk.GetTemperatureFast(lx, lz);
@@ -152,18 +151,30 @@ namespace BiomesExpansion {
                         continue;
                     }
                     // O efeito some gradualmente entre 90 e 120 blocos de altura (montanhas).
-                    weight *= 1f - MathUtils.Saturate((groundHeight - 90f) / 30f);
-                    if (weight <= 0.01f) {
+                    float fade = 1f - MathUtils.Saturate((groundHeight - 90f) / 30f);
+                    float jungleEffect = jungleWeight * fade;
+                    float edgeEffect = edgeWeight * fade;
+                    if (jungleEffect + edgeEffect <= 0.01f) {
                         continue;
                     }
                     int humidity = chunk.GetHumidityFast(lx, lz);
-                    int newTemperature = Math.Max(temperature, (int)MathF.Round(MathUtils.Lerp(temperature, 12f, weight)));
-                    int newHumidity = Math.Max(humidity, (int)MathF.Round(MathUtils.Lerp(humidity, 15f, weight)));
-                    if (newTemperature != temperature) {
-                        chunk.SetTemperatureFast(lx, lz, newTemperature);
+                    // Edge: planicie bem quente (temperatura 14) e umidade media (9), o que pinta a grama de
+                    // um verde amarelado, como uma campina quente. Jungle: quente (12) e muito umida (15),
+                    // o verde mais vivo da paleta.
+                    float newTemperature = MathUtils.Lerp(temperature, 14f, edgeEffect);
+                    float newHumidity = MathUtils.Lerp(humidity, 9f, edgeEffect);
+                    newTemperature = MathUtils.Lerp(newTemperature, 12f, jungleEffect);
+                    newHumidity = MathUtils.Lerp(newHumidity, 15f, jungleEffect);
+                    // A temperatura nunca baixa; a umidade pode baixar um pouco so na edge.
+                    int finalTemperature = Math.Max(temperature, (int)MathF.Round(newTemperature));
+                    int finalHumidity = jungleEffect > 0.01f
+                        ? Math.Max(humidity, (int)MathF.Round(newHumidity))
+                        : (int)MathF.Round(newHumidity);
+                    if (finalTemperature != temperature) {
+                        chunk.SetTemperatureFast(lx, lz, finalTemperature);
                     }
-                    if (newHumidity != humidity) {
-                        chunk.SetHumidityFast(lx, lz, newHumidity);
+                    if (finalHumidity != humidity) {
+                        chunk.SetHumidityFast(lx, lz, finalHumidity);
                     }
                 }
             }
