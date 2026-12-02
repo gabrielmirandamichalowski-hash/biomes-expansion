@@ -26,26 +26,47 @@ namespace BiomesExpansion {
 
         public static float Squish(float v, float zero, float one) => MathUtils.Saturate((v - zero) / (one - zero));
 
-        /// <summary>
-        /// 0 = sem jungle, 1 = jungle plena. Condicoes (todas suaves, multiplicadas):
-        ///  - terreno baixo e plano: afasta a jungle de colinas e montanhas (fator de cordilheira do jogo);
-        ///  - clima quente e umido, calculado como o jogo faz mas com menos oitavas de ruido
-        ///    (clima "suavizado"), o que forma manchas bem maiores e menos recortadas;
-        ///  - uma mancha do ruido proprio da jungle;
-        ///  - nunca em deserto: exige umidade real da coluna >= 7 (o deserto do jogo e umidade < 8).
-        /// Abaixo de um valor minimo a mascara vale exatamente 0: nao sobram arvores soltas fora da jungle.
-        /// Calibrado simulando o ruido do jogo (8 mundos): cerca de 10,7% do mapa tem alguma jungle,
-        /// ~8% e nucleo, e metade da area esta em manchas de ~450 blocos de diametro ou mais; 0% em deserto.
-        /// </summary>
+        /// <summary>Peso da jungle (0 a 1). Ver GetWeights.</summary>
         public float JungleWeight(int x, int z) {
+            GetWeights(x, z, out float jungle, out _);
+            return jungle;
+        }
+
+        /// <summary>Peso da jungle edge (0 a 1). Ver GetWeights.</summary>
+        public float JungleEdgeWeight(int x, int z) {
+            GetWeights(x, z, out _, out float edge);
+            return edge;
+        }
+
+        /// <summary>
+        /// Calcula de uma vez as duas mascaras (0 a 1), que dividem o mesmo ruido:
+        ///  - jungle: o bioma de jungle de verdade (arvores gigantes, medias, pequenas, arbustos);
+        ///  - edge (borda da jungle): faixa de transicao que circunda as jungles GRANDES, com vegetacao
+        ///    mais rala e baixa (arvores pequenas, poucas medias, arbustos), sem arvores gigantes.
+        /// Ingredientes (todos suaves, multiplicados):
+        ///  - terreno baixo e plano (fator de cordilheira do jogo): longe de colinas e montanhas;
+        ///  - clima quente e umido, calculado como o jogo mas com menos oitavas (manchas grandes);
+        ///  - uma mancha de ruido proprio, de escala grande;
+        ///  - nunca em deserto: exige umidade real da coluna >= 7 (o deserto do jogo e umidade < 8).
+        /// A edge usa os mesmos ingredientes com limiares mais folgados (a mancha so precisa chegar a
+        /// ~0,30 em vez de ~0,41), por isso ela nasce sempre ao redor das manchas de jungle e some onde
+        /// a jungle de verdade comeca. Abaixo de um valor minimo as mascaras valem exatamente 0.
+        /// Calibrado simulando o ruido do jogo (8 mundos): ~10,7% do mapa tem alguma jungle (~8% nucleo,
+        /// manchas de ~450 blocos) e a edge cobre ~5,7% do mapa, uma faixa de algumas dezenas de blocos.
+        /// </summary>
+        public void GetWeights(int x, int z, out float jungle, out float edge) {
+            jungle = 0f;
+            edge = 0f;
             if (ForceJungleEverywhere) {
-                return 1f;
+                jungle = 1f;
+                return;
             }
             float scaling = m_generator.TGBiomeScaling;
-            // Longe de colinas e montanhas: so em terreno baixo.
-            float flat = 1f - Squish(m_generator.CalculateMountainRangeFactor(x, z), 0.76f, 0.86f);
-            if (flat <= 0f) {
-                return 0f;
+            // Longe de colinas e montanhas: so em terreno baixo (a edge tolera chegar um pouco mais perto).
+            float mountain = m_generator.CalculateMountainRangeFactor(x, z);
+            float flatEdge = 1f - Squish(mountain, 0.80f, 0.90f);
+            if (flatEdge <= 0f) {
+                return;
             }
             WorldSettings settings = m_generator.m_worldSettings;
             float temperature = 16f * MathUtils.Saturate(
@@ -58,9 +79,9 @@ namespace BiomesExpansion {
                     0.6f
                 ) - 1.1f + settings.TemperatureOffset / 16f
             );
-            float warm = Squish(temperature, 6f, 9f);
-            if (warm <= 0f) {
-                return 0f;
+            float warmEdge = Squish(temperature, 5f, 8f);
+            if (warmEdge <= 0f) {
+                return;
             }
             float humidity = 16f * MathUtils.Saturate(
                 3f * SimplexNoise.OctavedNoise(
@@ -72,9 +93,9 @@ namespace BiomesExpansion {
                     0.6f
                 ) - 0.9f + settings.HumidityOffset / 16f
             );
-            float wet = Squish(humidity, 4f, 7f);
-            if (wet <= 0f) {
-                return 0f;
+            float wetEdge = Squish(humidity, 2f, 5f);
+            if (wetEdge <= 0f) {
+                return;
             }
             float patch = SimplexNoise.OctavedNoise(
                 x + m_jungleOffsetX,
@@ -84,14 +105,24 @@ namespace BiomesExpansion {
                 2f,
                 0.55f
             );
-            float raw = warm * wet * Squish(patch, 0.41f, 0.49f) * flat;
-            if (raw > 0.20f) {
-                // Deserto de verdade: o jogo gera deserto (base de arenito e areia) onde a umidade REAL
-                // da coluna e menor que 8 (e temperatura maior que 8). O clima suavizado acima nao enxerga
-                // esses buracos secos, entao filtramos aqui pela umidade real: peso 0 se for < 7.
-                raw *= Squish(m_generator.CalculateHumidity(x, z), 7f, 10f);
+            float rawEdge = warmEdge * wetEdge * Squish(patch, 0.30f, 0.38f) * flatEdge;
+            if (rawEdge <= 0.02f) {
+                return;
             }
-            return Squish(raw, 0.20f, 0.70f);
+            // Deserto de verdade: o jogo gera deserto (base de arenito e areia) onde a umidade REAL
+            // da coluna e menor que 8 (e temperatura maior que 8). Peso 0 se for < 7.
+            float desertGate = Squish(m_generator.CalculateHumidity(x, z), 7f, 10f);
+            rawEdge *= desertGate;
+            // O nucleo da jungle usa os mesmos ingredientes com limiares mais exigentes
+            // (sempre <= rawEdge, entao a saida antecipada acima vale para os dois).
+            float rawCore = Squish(temperature, 6f, 9f)
+                * Squish(humidity, 4f, 7f)
+                * Squish(patch, 0.41f, 0.49f)
+                * (1f - Squish(mountain, 0.76f, 0.86f))
+                * desertGate;
+            jungle = Squish(rawCore, 0.20f, 0.70f);
+            // A edge sobe com rawEdge e some quando a jungle de verdade assume (rawCore alto).
+            edge = Squish(rawEdge, 0.15f, 0.45f) * (1f - Squish(rawCore, 0.12f, 0.30f));
         }
     }
 }
