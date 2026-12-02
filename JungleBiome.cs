@@ -3,7 +3,7 @@ using Game;
 
 namespace BiomesExpansion {
     /// <summary>
-    /// Jungle v0.4 (estilo Minecraft, blocos proprios): arvores gigantes de tronco largo, medias, pequenas, arbustos
+    /// Jungle e jungle edge (estilo Minecraft, blocos proprios): arvores gigantes de tronco largo, medias, pequenas, arbustos
     /// e cipos; remove as arvores originais dentro da jungle e deixa a grama e as folhas mais vivas.
     /// </summary>
     public class JungleBiome {
@@ -113,13 +113,18 @@ namespace BiomesExpansion {
             List<Point3> placed = [];
             // Pesos minimos: so o miolo da jungle recebe arvores gigantes; as bordas so plantas menores.
             // Altura maxima do chao: a jungle fica no terreno baixo e nao encobre as montanhas.
-            //            pinceis        tent. max  chance  peso min  alt.max desvio  dist  plano  sob copa
-            Place(chunk, terrain, random, m_giantTrees, 12, 2, 0.55f, 0.50f, 80, 4, 11, 6, true, false, placed);
-            Place(chunk, terrain, random, m_midTrees, 40, 8, 1.00f, 0.30f, 88, 3, 12, 3, false, false, placed);
-            Place(chunk, terrain, random, m_smallTrees, 60, 14, 1.00f, 0.15f, 96, 2, 13, 3, false, false, placed);
+            //            pinceis        tent. max  chance  peso min  alt.max desvio  dist  plano  sob copa edge
+            Place(chunk, terrain, random, m_giantTrees, 12, 2, 0.55f, 0.50f, 80, 4, 11, 6, true, false, false, placed);
+            Place(chunk, terrain, random, m_midTrees, 40, 8, 1.00f, 0.30f, 88, 3, 12, 3, false, false, false, placed);
+            Place(chunk, terrain, random, m_smallTrees, 60, 14, 1.00f, 0.15f, 96, 2, 13, 3, false, false, false, placed);
+            // Jungle edge: faixa ao redor da jungle, mais rala, sem arvores gigantes. Mantem as arvores
+            // normais do jogo (como a jungle edge do Minecraft, que mistura carvalhos e arvores de jungle).
+            Place(chunk, terrain, random, m_smallTrees, 50, 7, 0.70f, 0.25f, 96, 2, 13, 4, false, false, true, placed);
+            Place(chunk, terrain, random, m_midTrees, 20, 2, 0.40f, 0.50f, 88, 3, 12, 6, false, false, true, placed);
             // Arbustos por ultimo e em lista propria: procuram o chao POR BAIXO da copa das arvores.
             List<Point3> bushPlaced = [];
-            Place(chunk, terrain, random, m_bushes, 80, 24, 0.95f, 0.15f, 96, 2, 13, 2, false, true, bushPlaced);
+            Place(chunk, terrain, random, m_bushes, 80, 24, 0.95f, 0.15f, 96, 2, 13, 2, false, true, false, bushPlaced);
+            Place(chunk, terrain, random, m_bushes, 60, 12, 0.80f, 0.20f, 96, 2, 13, 2, false, true, true, bushPlaced);
         }
 
         /// <summary>
@@ -132,7 +137,9 @@ namespace BiomesExpansion {
                 for (int lz = 0; lz < 16; lz++) {
                     int worldX = chunk.Origin.X + lx;
                     int worldZ = chunk.Origin.Y + lz;
-                    float weight = m_noise.JungleWeight(worldX, worldZ);
+                    m_noise.GetWeights(worldX, worldZ, out float jungleWeight, out float edgeWeight);
+                    // A borda recebe metade do efeito: a cor da grama faz um degrade ate a jungle.
+                    float weight = Math.Max(jungleWeight, 0.5f * edgeWeight);
                     if (weight <= 0.01f) {
                         continue;
                     }
@@ -176,12 +183,14 @@ namespace BiomesExpansion {
             int minDistance,
             bool needsFlat,
             bool belowCanopy,
+            bool edgeZone,
             List<Point3> placed) {
             int count = 0;
             for (int attempt = 0; attempt < attempts && count < maxCount; attempt++) {
                 int x = chunk.Origin.X + random.Int(minOffset, maxOffset);
                 int z = chunk.Origin.Y + random.Int(minOffset, maxOffset);
-                float weight = m_noise.JungleWeight(x, z);
+                m_noise.GetWeights(x, z, out float jungleWeight, out float edgeWeight);
+                float weight = edgeZone ? edgeWeight : jungleWeight;
                 if (weight < minWeight || !random.Bool(weight * chance)) {
                     continue;
                 }
