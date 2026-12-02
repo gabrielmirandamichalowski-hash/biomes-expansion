@@ -49,10 +49,10 @@ namespace BiomesExpansion {
         ///  - uma mancha de ruido proprio, de escala grande;
         ///  - nunca em deserto: exige umidade real da coluna >= 7 (o deserto do jogo e umidade < 8).
         /// A edge usa os mesmos ingredientes com limiares mais folgados (a mancha so precisa chegar a
-        /// ~0,30 em vez de ~0,41), por isso ela nasce sempre ao redor das manchas de jungle e some onde
+        /// ~0,20 em vez de ~0,41), por isso ela nasce sempre ao redor das manchas de jungle e some onde
         /// a jungle de verdade comeca. Abaixo de um valor minimo as mascaras valem exatamente 0.
         /// Calibrado simulando o ruido do jogo (8 mundos): ~10,7% do mapa tem alguma jungle (~8% nucleo,
-        /// manchas de ~450 blocos) e a edge cobre ~5,7% do mapa, uma faixa de algumas dezenas de blocos.
+        /// manchas de ~450 blocos) e a edge cobre ~9,6% do mapa: uma faixa de ~100 a 200 blocos ao redor.
         /// </summary>
         public void GetWeights(int x, int z, out float jungle, out float edge) {
             jungle = 0f;
@@ -79,7 +79,7 @@ namespace BiomesExpansion {
                     0.6f
                 ) - 1.1f + settings.TemperatureOffset / 16f
             );
-            float warmEdge = Squish(temperature, 5f, 8f);
+            float warmEdge = Squish(temperature, 4f, 7f);
             if (warmEdge <= 0f) {
                 return;
             }
@@ -93,7 +93,7 @@ namespace BiomesExpansion {
                     0.6f
                 ) - 0.9f + settings.HumidityOffset / 16f
             );
-            float wetEdge = Squish(humidity, 2f, 5f);
+            float wetEdge = Squish(humidity, 1f, 4f);
             if (wetEdge <= 0f) {
                 return;
             }
@@ -105,7 +105,7 @@ namespace BiomesExpansion {
                 2f,
                 0.55f
             );
-            float rawEdge = warmEdge * wetEdge * Squish(patch, 0.30f, 0.38f) * flatEdge;
+            float rawEdge = warmEdge * wetEdge * Squish(patch, 0.20f, 0.28f) * flatEdge;
             if (rawEdge <= 0.02f) {
                 return;
             }
